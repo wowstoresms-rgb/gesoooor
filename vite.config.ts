@@ -7,7 +7,11 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   let resolvedOutDir = 'dist';
   return {
-    base: './',
+    base: '/gesoooor/',
+    build: {
+      outDir: 'dist',
+      emptyOutDir: true,
+    },
     plugins: [
       react(),
       tailwindcss(),

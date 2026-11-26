@@ -30,21 +30,28 @@ export function getCairoFormattedNow(now = new Date()): {
   dateAr: string;
   timeAr: string;
 } {
-  const dateAr = new Intl.DateTimeFormat('ar-EG', {
-    timeZone: 'Africa/Cairo',
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(now);
-  const timeAr = new Intl.DateTimeFormat('ar-EG', {
-    timeZone: 'Africa/Cairo',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: true,
-  }).format(now);
-  return { dateAr, timeAr };
+  try {
+    const dateAr = new Intl.DateTimeFormat('ar-EG', {
+      timeZone: 'Africa/Cairo',
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(now);
+    const timeAr = new Intl.DateTimeFormat('ar-EG', {
+      timeZone: 'Africa/Cairo',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+    }).format(now);
+    return { dateAr, timeAr };
+  } catch {
+    return {
+      dateAr: now.toLocaleDateString(),
+      timeAr: now.toLocaleTimeString(),
+    };
+  }
 }
 
 interface FxPayload {
@@ -340,22 +347,41 @@ function parseTimeTodayMakkah(time24: string, makkahDate: Date): number {
 
 export async function fetchHaramStats(): Promise<HaramStats> {
   const now = new Date();
-  const makkahNowStr = now.toLocaleString('en-US', { timeZone: 'Asia/Riyadh' });
-  const makkahDate = new Date(makkahNowStr);
-  const makkahTimeStr = new Intl.DateTimeFormat('ar-SA', {
-    timeZone: 'Asia/Riyadh',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  }).format(now);
+  let makkahDate = now;
+  try {
+    const makkahNowStr = now.toLocaleString('en-US', { timeZone: 'Asia/Riyadh' });
+    const parsed = new Date(makkahNowStr);
+    if (!Number.isNaN(parsed.getTime())) {
+      makkahDate = parsed;
+    }
+  } catch {
+    makkahDate = now;
+  }
+
+  let makkahTimeStr = now.toLocaleTimeString();
+  try {
+    makkahTimeStr = new Intl.DateTimeFormat('ar-SA', {
+      timeZone: 'Asia/Riyadh',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(now);
+  } catch {
+    // Keep fallback time string
+  }
 
   let hijriDateAr = 'التقويم الهجري — مكة المكرمة';
-  let gregorianDateAr = new Intl.DateTimeFormat('ar-EG', {
-    timeZone: 'Asia/Riyadh',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(now);
+  let gregorianDateAr = now.toLocaleDateString();
+  try {
+    gregorianDateAr = new Intl.DateTimeFormat('ar-EG', {
+      timeZone: 'Asia/Riyadh',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(now);
+  } catch {
+    // Keep fallback date string
+  }
 
   let prayers: PrayerTimeItem[] = [
     { key: 'Fajr', nameAr: 'الفجر', time24: '04:48' },
@@ -474,8 +500,16 @@ export function computeLivePopulation(now = new Date()): PopulationStats {
   const includingAbroad = Math.floor(insideEgypt + 11_450_000);
 
   // Seconds since midnight Cairo time
-  const cairoStr = now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' });
-  const cairoDate = new Date(cairoStr);
+  let cairoDate = now;
+  try {
+    const cairoStr = now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' });
+    const parsed = new Date(cairoStr);
+    if (!Number.isNaN(parsed.getTime())) {
+      cairoDate = parsed;
+    }
+  } catch {
+    cairoDate = now;
+  }
   const secSinceMidnight =
     cairoDate.getHours() * 3600 +
     cairoDate.getMinutes() * 60 +
@@ -498,46 +532,152 @@ export function computeLivePopulation(now = new Date()): PopulationStats {
   };
 }
 
+function isValidBundle(data: unknown): data is JosourLiveBundle {
+  if (!data || typeof data !== 'object') return false;
+  const b = data as Partial<JosourLiveBundle>;
+  return Boolean(
+    Array.isArray(b.banks) &&
+      b.banks.length > 0 &&
+      Array.isArray(b.currencies) &&
+      b.currencies.length > 0 &&
+      b.gold &&
+      typeof b.gold.karat21 === 'number' &&
+      Array.isArray(b.weatherCities) &&
+      b.weatherCities.length > 0 &&
+      b.cleanEnergy &&
+      b.haram &&
+      Array.isArray(b.haram.prayers) &&
+      b.haram.prayers.length > 0
+  );
+}
+
+export function getBaselineBundle(now = new Date()): JosourLiveBundle {
+  const { dateAr, timeAr } = getCairoFormattedNow(now);
+  const fallbackFx: FxPayload = {
+    usdToEgp: 49.45,
+    ratesFromUsd: {
+      EGP: 49.45,
+      EUR: 0.92,
+      GBP: 0.78,
+      SAR: 3.75,
+      AED: 3.6725,
+      KWD: 0.307,
+      QAR: 3.64,
+      JOD: 0.709,
+      CHF: 0.88,
+      JPY: 153.5,
+    },
+    sourceName: 'المرجع الاحتياطي المحلي',
+  };
+  const gram24 = Math.round(((2680 * fallbackFx.usdToEgp) / 31.1034768) * 1.012);
+  const gram21 = Math.round(gram24 * (21 / 24));
+  return {
+    fetchedAtIso: now.toISOString(),
+    cairoDateAr: dateAr,
+    cairoTimeAr: timeAr,
+    usdSpotEgp: 49.45,
+    fxSource: fallbackFx.sourceName,
+    banks: buildEgyptianBanks(fallbackFx.usdToEgp),
+    currencies: buildCurrencyRates(fallbackFx),
+    gold: {
+      karat24: gram24,
+      karat21: gram21,
+      karat18: Math.round(gram24 * (18 / 24)),
+      karat14: Math.round(gram24 * (14 / 24)),
+      karat12: Math.round(gram24 * (12 / 24)),
+      goldPound: gram21 * 8,
+      ounceUsd: 2680,
+      ounceEgp: Math.round(2680 * fallbackFx.usdToEgp),
+      changePct: 0.42,
+      sourceName: 'حساب السعر الفوري المحلي',
+    },
+    weatherCities: [
+      { id: 'cairo', nameAr: 'القاهرة الكبرى', roleAr: 'العاصمة والمركز الحضري', tempC: 25, minC: 18, maxC: 29, humidity: 42, windKmh: 16, solarRadiationWm2: 490, conditionAr: 'سماء صافية' },
+      { id: 'benban', nameAr: 'أسوان (بنبان)', roleAr: 'أكبر مجمع طاقة شمسية', tempC: 31, minC: 24, maxC: 35, humidity: 28, windKmh: 16, solarRadiationWm2: 680, conditionAr: 'سماء صافية' },
+      { id: 'zafarana', nameAr: 'الزعفرانة / خليج السويس', roleAr: 'محور طاقة الرياح', tempC: 26, minC: 19, maxC: 30, humidity: 45, windKmh: 29, solarRadiationWm2: 520, conditionAr: 'سماء صافية' },
+      { id: 'alex', nameAr: 'الإسكندرية', roleAr: 'الساحل الشمالي والربط البحري', tempC: 23, minC: 16, maxC: 26, humidity: 62, windKmh: 18, solarRadiationWm2: 450, conditionAr: 'سماء صافية' },
+      { id: 'sharm', nameAr: 'شرم الشيخ', roleAr: 'المدينة الخضراء والسياحة البيئية', tempC: 28, minC: 21, maxC: 32, humidity: 38, windKmh: 17, solarRadiationWm2: 560, conditionAr: 'سماء صافية' },
+      { id: 'luxor', nameAr: 'الأقصر', roleAr: 'صعيد مصر والطاقة الشمسية', tempC: 30, minC: 23, maxC: 34, humidity: 30, windKmh: 14, solarRadiationWm2: 610, conditionAr: 'سماء صافية' },
+    ],
+    cleanEnergy: {
+      solarPeakWm2: 680,
+      windPeakKmh: 29,
+      estimatedGridCleanSharePct: 25.4,
+      benbanCapacityMw: 1650,
+      zafaranaSuezWindMw: 2150,
+      target2030Pct: 42,
+    },
+    haram: {
+      hijriDateAr: 'التقويم الهجري — مكة المكرمة',
+      gregorianDateAr: dateAr,
+      makkahTimeStr: timeAr,
+      makkahTempC: 32,
+      nextPrayerNameAr: 'المغرب',
+      nextPrayerTime24: '18:10',
+      countdownText: 'تحديث مباشر',
+      crowdLevelAr: 'انسيابية مريحة في صحن المطاف',
+      crowdPct: 62,
+      matafFlowPerHour: 87680,
+      prayers: [
+        { key: 'Fajr', nameAr: 'الفجر', time24: '04:48' },
+        { key: 'Sunrise', nameAr: 'الشروق', time24: '06:08' },
+        { key: 'Dhuhr', nameAr: 'الظهر', time24: '12:18' },
+        { key: 'Asr', nameAr: 'العصر', time24: '15:35' },
+        { key: 'Maghrib', nameAr: 'المغرب', time24: '18:10' },
+        { key: 'Isha', nameAr: 'العشاء', time24: '19:40' },
+      ],
+    },
+  };
+}
+
 export function loadCachedBundle(): JosourLiveBundle | null {
   try {
-    const raw = localStorage.getItem(CACHE_KEY);
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as JosourLiveBundle;
+    const parsed: unknown = JSON.parse(raw);
+    return isValidBundle(parsed) ? parsed : null;
   } catch {
     return null;
   }
 }
 
 export async function fetchJosourLiveBundle(): Promise<JosourLiveBundle> {
-  const now = new Date();
-  const { dateAr, timeAr } = getCairoFormattedNow(now);
-
-  const fx = await fetchFxRates();
-  const [gold, weatherData, haram] = await Promise.all([
-    fetchGoldRates(fx.usdToEgp),
-    fetchEgyptWeather(),
-    fetchHaramStats(),
-  ]);
-
-  const bundle: JosourLiveBundle = {
-    fetchedAtIso: now.toISOString(),
-    cairoDateAr: dateAr,
-    cairoTimeAr: timeAr,
-    usdSpotEgp: Number(fx.usdToEgp.toFixed(2)),
-    fxSource: fx.sourceName,
-    banks: buildEgyptianBanks(fx.usdToEgp),
-    currencies: buildCurrencyRates(fx),
-    gold,
-    weatherCities: weatherData.cities,
-    cleanEnergy: weatherData.cleanEnergy,
-    haram,
-  };
-
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(bundle));
-  } catch {
-    // Ignore storage quota issues
-  }
+    const now = new Date();
+    const { dateAr, timeAr } = getCairoFormattedNow(now);
 
-  return bundle;
+    const fx = await fetchFxRates();
+    const [gold, weatherData, haram] = await Promise.all([
+      fetchGoldRates(fx.usdToEgp),
+      fetchEgyptWeather(),
+      fetchHaramStats(),
+    ]);
+
+    const bundle: JosourLiveBundle = {
+      fetchedAtIso: now.toISOString(),
+      cairoDateAr: dateAr,
+      cairoTimeAr: timeAr,
+      usdSpotEgp: Number(fx.usdToEgp.toFixed(2)),
+      fxSource: fx.sourceName,
+      banks: buildEgyptianBanks(fx.usdToEgp),
+      currencies: buildCurrencyRates(fx),
+      gold,
+      weatherCities: weatherData.cities,
+      cleanEnergy: weatherData.cleanEnergy,
+      haram,
+    };
+
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(CACHE_KEY, JSON.stringify(bundle));
+      }
+    } catch {
+      // Ignore storage quota issues
+    }
+
+    return bundle;
+  } catch {
+    return loadCachedBundle() ?? getBaselineBundle();
+  }
 }

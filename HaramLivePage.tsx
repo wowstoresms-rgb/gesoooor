@@ -71,44 +71,48 @@ export const HaramLivePage: React.FC<{
 
     const srcUrl = currentSource.url;
 
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 30,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(srcUrl);
-      hls.attachMedia(video);
+    try {
+      if (Hls.isSupported()) {
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true,
+          backBufferLength: 30,
+        });
+        hlsRef.current = hls;
+        hls.loadSource(srcUrl);
+        hls.attachMedia(video);
 
-      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        const heights = data.levels
-          .map((l) => l.height)
-          .filter((h) => h > 0);
-        setAvailableHeights(Array.from(new Set(heights)).sort((a, b) => b - a));
+        hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
+          const heights = data.levels
+            .map((l) => l.height)
+            .filter((h) => h > 0);
+          setAvailableHeights(Array.from(new Set(heights)).sort((a, b) => b - a));
+          video
+            .play()
+            .then(() => setStatus('playing'))
+            .catch(() => setStatus('playing'));
+        });
+
+        hls.on(Hls.Events.ERROR, (_evt, data) => {
+          if (data.fatal) {
+            setStatus('error');
+          }
+        });
+
+        return () => {
+          hls.destroy();
+          hlsRef.current = null;
+        };
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = srcUrl;
         video
           .play()
           .then(() => setStatus('playing'))
-          .catch(() => setStatus('playing'));
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (data.fatal) {
-          setStatus('error');
-        }
-      });
-
-      return () => {
-        hls.destroy();
-        hlsRef.current = null;
-      };
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = srcUrl;
-      video
-        .play()
-        .then(() => setStatus('playing'))
-        .catch(() => setStatus('error'));
-    } else {
+          .catch(() => setStatus('error'));
+      } else {
+        setStatus('error');
+      }
+    } catch {
       setStatus('error');
     }
   }, [currentSource.url]);

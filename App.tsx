@@ -15,6 +15,7 @@ import {
 import {
   computeLivePopulation,
   fetchJosourLiveBundle,
+  getBaselineBundle,
   getCairoFormattedNow,
   loadCachedBundle,
 } from './services/liveData';
@@ -40,11 +41,35 @@ const DEFAULT_PREFS: UserPreferences = {
   preferredKarat: '21',
 };
 
+const VALID_TOOLS: ToolFilter[] = [
+  'all',
+  'dollar',
+  'gold',
+  'currencies',
+  'weather',
+  'population',
+  'haram',
+];
+const VALID_KARATS: KaratType[] = ['24', '21', '18', '14', '12'];
+
 function loadLocalPrefs(): UserPreferences {
   try {
-    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_PREFS;
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
-    return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<UserPreferences>) };
+    const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+    return {
+      preferredTool: VALID_TOOLS.includes(parsed.preferredTool as ToolFilter)
+        ? (parsed.preferredTool as ToolFilter)
+        : DEFAULT_PREFS.preferredTool,
+      preferredCurrency:
+        typeof parsed.preferredCurrency === 'string' && parsed.preferredCurrency.trim()
+          ? parsed.preferredCurrency
+          : DEFAULT_PREFS.preferredCurrency,
+      preferredKarat: VALID_KARATS.includes(parsed.preferredKarat as KaratType)
+        ? (parsed.preferredKarat as KaratType)
+        : DEFAULT_PREFS.preferredKarat,
+    };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -52,19 +77,35 @@ function loadLocalPrefs(): UserPreferences {
 
 function loadLocalSnapshots(): SavedSnapshot[] {
   try {
-    const raw = localStorage.getItem(SNAPSHOTS_STORAGE_KEY);
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(SNAPSHOTS_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as SavedSnapshot[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedSnapshot =>
+        Boolean(
+          item &&
+            typeof item === 'object' &&
+            typeof item.id === 'string' &&
+            typeof item.toolId === 'string' &&
+            typeof item.headlineAr === 'string' &&
+            typeof item.primaryMetric === 'string'
+        )
+    );
   } catch {
     return [];
   }
 }
 
 function isHaramRoute(): boolean {
-  const hash = window.location.hash.toLowerCase();
-  const path = window.location.pathname.toLowerCase();
-  return hash.includes('haram-live') || path.endsWith('/haram-live');
+  try {
+    const hash = window.location.hash.toLowerCase();
+    const path = window.location.pathname.toLowerCase();
+    return hash.includes('haram-live') || path.endsWith('/haram-live');
+  } catch {
+    return false;
+  }
 }
 
 const FILTER_TABS: Array<{ id: ToolFilter; labelAr: string }> = [
@@ -79,8 +120,10 @@ const FILTER_TABS: Array<{ id: ToolFilter; labelAr: string }> = [
 
 export default function App() {
   const [routeHaram, setRouteHaram] = useState<boolean>(() => isHaramRoute());
-  const [bundle, setBundle] = useState<JosourLiveBundle | null>(() => loadCachedBundle());
-  const [loading, setLoading] = useState<boolean>(() => !loadCachedBundle());
+  const [bundle, setBundle] = useState<JosourLiveBundle>(
+    () => loadCachedBundle() ?? getBaselineBundle()
+  );
+  const [loading, setLoading] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const [population, setPopulation] = useState<PopulationStats>(() =>
@@ -117,26 +160,38 @@ export default function App() {
   }, []);
 
   const navigateHaram = useCallback(() => {
-    window.location.hash = '#/haram-live';
+    try {
+      window.location.hash = '#/haram-live';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      // Ignore navigation errors in restricted contexts
+    }
     setRouteHaram(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   const navigateHome = useCallback((sectionId?: string) => {
-    if (window.location.hash.includes('haram-live')) {
-      window.location.hash = sectionId ? `#${sectionId}` : '#top';
-    }
-    if (window.location.pathname.toLowerCase().endsWith('/haram-live')) {
-      const basePath = window.location.pathname.replace(/\/haram-live\/?$/i, '/');
-      window.history.replaceState(null, '', basePath);
+    try {
+      if (window.location.hash.includes('haram-live')) {
+        window.location.hash = sectionId ? `#${sectionId}` : '#top';
+      }
+      if (window.location.pathname.toLowerCase().endsWith('/haram-live')) {
+        const basePath = window.location.pathname.replace(/\/haram-live\/?$/i, '/');
+        window.history.replaceState(null, '', basePath);
+      }
+    } catch {
+      // Ignore navigation errors in restricted contexts
     }
     setRouteHaram(false);
-    if (sectionId) {
-      setTimeout(() => {
-        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
-      }, 60);
-    } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      if (sectionId) {
+        setTimeout(() => {
+          document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch {
+      // Ignore scroll errors
     }
   }, []);
 
@@ -146,6 +201,8 @@ export default function App() {
     try {
       const fresh = await fetchJosourLiveBundle();
       setBundle(fresh);
+    } catch {
+      setBundle((prev) => prev ?? loadCachedBundle() ?? getBaselineBundle());
     } finally {
       setLoading(false);
       setRefreshing(false);

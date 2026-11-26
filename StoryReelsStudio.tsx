@@ -301,47 +301,51 @@ export const StoryReelsStudio: React.FC<StoryReelsStudioProps> = ({
     if (!canvas || typeof MediaRecorder === 'undefined') return;
     if (recordingProgress !== null) return;
 
-    const stream = canvas.captureStream(30);
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
+    try {
+      const stream = canvas.captureStream(30);
+      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : 'video/webm';
 
-    const recorder = new MediaRecorder(stream, {
-      mimeType,
-      videoBitsPerSecond: 4_500_000,
-    });
-    const chunks: BlobPart[] = [];
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
-    };
-    recorder.onstop = () => {
-      const blob = new Blob(chunks, { type: mimeType });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `josour-reels-${selectedTool}-10s.webm`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      const recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: 4_500_000,
+      });
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `josour-reels-${selectedTool}-10s.webm`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        setRecordingProgress(null);
+      };
+
+      const durationMs = 10_000;
+      const start = performance.now();
+      recorder.start(250);
+      setRecordingProgress(0);
+
+      const step = (now: number) => {
+        const elapsed = now - start;
+        const pct = Math.min(1, elapsed / durationMs);
+        renderFrame(pct);
+        setRecordingProgress(Math.round(pct * 100));
+        if (pct < 1) {
+          requestAnimationFrame(step);
+        } else {
+          recorder.stop();
+        }
+      };
+      requestAnimationFrame(step);
+    } catch {
       setRecordingProgress(null);
-    };
-
-    const durationMs = 10_000;
-    const start = performance.now();
-    recorder.start(250);
-    setRecordingProgress(0);
-
-    const step = (now: number) => {
-      const elapsed = now - start;
-      const pct = Math.min(1, elapsed / durationMs);
-      renderFrame(pct);
-      setRecordingProgress(Math.round(pct * 100));
-      if (pct < 1) {
-        requestAnimationFrame(step);
-      } else {
-        recorder.stop();
-      }
-    };
-    requestAnimationFrame(step);
+    }
   };
 
   const handleArchiveClick = () => {
